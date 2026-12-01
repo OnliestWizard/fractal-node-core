@@ -246,10 +246,12 @@ export function createApp(sharedPool?: McpPool) {
   })
 
   // POST /execute/stream
-  // Body: { graph: SerializedGraph, inputs?: Record<string, any> }
+  // Body: { graph: SerializedGraph, inputs?: Record<string, any>, includeEvidence?: boolean }
+  // Evidence is opt-in because completion events may contain sensitive input/output values.
+  // Only enable it on a trusted, authenticated integration boundary.
   // Returns: SSE stream compatible with /run/stream — same event format
   app.post('/execute/stream', async (req, res) => {
-    const { graph, inputs } = req.body as { graph: SerializedGraph; inputs?: Record<string, any> }
+    const { graph, inputs, includeEvidence } = req.body as { graph: SerializedGraph; inputs?: Record<string, any>; includeEvidence?: boolean }
     if (!graph) return res.status(400).json({ error: 'Missing graph' })
 
     const validationErrors = validateGraph(graph)
@@ -268,7 +270,7 @@ export function createApp(sharedPool?: McpPool) {
 
     if (sharedPool) {
       try {
-        const outputs = await executeSubgraph(graph, inputs ?? {}, sharedPool, event => send('node', event))
+        const outputs = await executeSubgraph(graph, inputs ?? {}, sharedPool, event => send('node', event), 0, false, undefined, undefined, { includeEvidence: includeEvidence === true })
         send('done', { outputs })
       } catch (err: any) {
         send('error', { error: err.message ?? 'Execution failed' })
@@ -279,7 +281,7 @@ export function createApp(sharedPool?: McpPool) {
       const pool = new McpPool()
       try {
         await pool.connect()
-        const outputs = await executeSubgraph(graph, inputs ?? {}, pool, event => send('node', event))
+        const outputs = await executeSubgraph(graph, inputs ?? {}, pool, event => send('node', event), 0, false, undefined, undefined, { includeEvidence: includeEvidence === true })
         send('done', { outputs })
       } catch (err: any) {
         send('error', { error: err.message ?? 'Execution failed' })
