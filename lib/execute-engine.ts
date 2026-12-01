@@ -317,6 +317,7 @@ async function runForEach(
   depth: number,
   parentEvents?: NodeEvent[],
   perms?: PermissionSets,
+  options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
   const raw = inputs.items
   let items: unknown[]
@@ -338,7 +339,7 @@ async function runForEach(
 
   const results: unknown[] = []
   for (const item of items) {
-    const subOutputs = await executeSubgraph(node.subgraph!, { item, ...context }, pool, onEvent, depth + 1, false, parentEvents, perms)
+    const subOutputs = await executeSubgraph(node.subgraph!, { item, ...context }, pool, onEvent, depth + 1, false, parentEvents, perms, options)
     results.push(subOutputs)
   }
   return { results }
@@ -352,6 +353,7 @@ async function runWhile(
   depth: number,
   parentEvents?: NodeEvent[],
   perms?: PermissionSets,
+  options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
   const maxIter = node.constraints?.maxIterations ?? 10
   const indent = '  '.repeat(depth)
@@ -360,7 +362,7 @@ async function runWhile(
 
   for (let i = 0; i < maxIter; i++) {
     console.log(`${indent}  ── pass ${i + 1}`)
-    outputs = await executeSubgraph(node.subgraph!, current, pool, onEvent, depth + 1, false, parentEvents, perms)
+    outputs = await executeSubgraph(node.subgraph!, current, pool, onEvent, depth + 1, false, parentEvents, perms, options)
     const continuing = !!outputs.continue
     if (outputs.feedback) {
       const fb = String(outputs.feedback).replace(/\n/g, ' ').slice(0, 200)
@@ -387,13 +389,14 @@ async function runRetry(
   depth: number,
   parentEvents?: NodeEvent[],
   perms?: PermissionSets,
+  options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
   const maxRetries = node.constraints?.maxRetries ?? 3
   let lastError = ''
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await executeSubgraph(node.subgraph!, inputs, pool, onEvent, depth + 1, true, parentEvents, perms)
+      return await executeSubgraph(node.subgraph!, inputs, pool, onEvent, depth + 1, true, parentEvents, perms, options)
     } catch (err) {
       lastError = String(err)
     }
@@ -410,11 +413,12 @@ async function runRoute(
   depth: number,
   parentEvents?: NodeEvent[],
   perms?: PermissionSets,
+  options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
   const condition = String(inputs.condition ?? '')
   const branch = node.branches![condition] ?? node.branches!['default']
   if (!branch) throw new Error(`No branch for condition "${condition}" and no default`)
-  return executeSubgraph(branch, inputs, pool, onEvent, depth + 1, false, parentEvents, perms)
+  return executeSubgraph(branch, inputs, pool, onEvent, depth + 1, false, parentEvents, perms, options)
 }
 
 // Tools exposed to the agent — mirrors the builtin catalog
@@ -669,20 +673,20 @@ export async function executeSubgraph(
         console.log(`${indent}  ✓ ${nodeId} = ${JSON.stringify(node.constraints.literal)}`)
       } else if (node.forEach && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (forEach)`)
-        outputs = await runForEach(node, inputs, pool, onEvent, depth, localEvents, childPerms)
+        outputs = await runForEach(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
         console.log(`${indent}  ✓ ${nodeId} — ${(outputs.results as unknown[]).length} items`)
       } else if (node.loop && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (while)`)
-        outputs = await runWhile(node, inputs, pool, onEvent, depth, localEvents, childPerms)
+        outputs = await runWhile(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.retry && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (retry)`)
-        outputs = await runRetry(node, inputs, pool, onEvent, depth, localEvents, childPerms)
+        outputs = await runRetry(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.router && node.branches) {
         const cond = String(inputs.condition ?? '')
         console.log(`${indent}  ⑂ ${nodeId} (route → "${cond}")`)
-        outputs = await runRoute(node, inputs, pool, onEvent, depth, localEvents, childPerms)
+        outputs = await runRoute(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.agent) {
         console.log(`${indent}  ◈ ${nodeId} (agent, model=${node.model ?? 'gpt-4o-mini'})`)
@@ -730,7 +734,7 @@ export async function executeSubgraph(
         const subGraph = inputs.graph as SerializedGraph
         subGraph.parentGraphId ??= graphId
         const subInputs = (inputs.inputs ?? {}) as Record<string, unknown>
-        const result = await executeSubgraph(subGraph, subInputs, pool, onEvent, depth + 1, false, undefined, childPerms)
+        const result = await executeSubgraph(subGraph, subInputs, pool, onEvent, depth + 1, false, undefined, childPerms, options)
         outputs = { outputs: result }
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (dispatchId === 'save_graph') {
@@ -776,7 +780,7 @@ export async function executeSubgraph(
           if (!found || !skill) throw err
           console.log(`${indent}  ⬡ ${nodeId} (library skill)`)
           skill.parentGraphId ??= graphId
-          outputs = await executeSubgraph(skill, inputs, pool, onEvent, depth + 1, true, localEvents, childPerms)
+          outputs = await executeSubgraph(skill, inputs, pool, onEvent, depth + 1, true, localEvents, childPerms, options)
           console.log(`${indent}  ✓ ${nodeId}`)
         }
       }
