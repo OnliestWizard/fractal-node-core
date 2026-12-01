@@ -25,12 +25,17 @@ import type { TraceFile } from './trace-markdown'
 
 export type NodeEvent = (
   | { type: 'start';    nodeId: string; depth: number }
-  | { type: 'complete'; nodeId: string; durationMs: number; depth: number }
+  | { type: 'complete'; nodeId: string; durationMs: number; depth: number; inputs?: Record<string, unknown>; outputs?: Record<string, unknown> }
   | { type: 'error';    nodeId: string; error: string; durationMs: number; depth: number }
 ) & {
   // Monotonic timestamp (ms) stamped at emit — only diffs between events are
   // meaningful. Drives paced playback in lib/replay.ts.
   t?: number
+}
+
+export interface ExecutionOptions {
+  /** Include observed node values in completion events. Off by default because values may contain sensitive data. */
+  includeEvidence?: boolean
 }
 
 type Wire = Map<string, unknown>
@@ -590,6 +595,7 @@ export async function executeSubgraph(
   throwOnError = false,
   parentEvents?: NodeEvent[],
   allowedTools?: string[] | PermissionSets,
+  options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
   const wire: Wire = new Map()
   const localEvents: NodeEvent[] = []
@@ -775,7 +781,7 @@ export async function executeSubgraph(
         }
       }
 
-      emit({ type: 'complete', nodeId, durationMs: performance.now() - t0, depth })
+      emit({ type: 'complete', nodeId, durationMs: performance.now() - t0, depth, ...(options.includeEvidence ? { inputs: { ...inputs }, outputs: { ...outputs } } : {}) })
     } catch (err) {
       const error = String(err)
       console.log(`${indent}  ✗ ${nodeId} — ${error}`)
