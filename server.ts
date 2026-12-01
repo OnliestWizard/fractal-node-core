@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto'
 import express from 'express'
 import cors from 'cors'
 import { deserialize, validateRegistry } from './core/serializer'
@@ -247,12 +248,25 @@ export function createApp(sharedPool?: McpPool) {
 
   // POST /execute/stream
   // Body: { graph: SerializedGraph, inputs?: Record<string, any>, includeEvidence?: boolean }
-  // Evidence is opt-in because completion events may contain sensitive input/output values.
-  // Only enable it on a trusted, authenticated integration boundary.
+  // Evidence is opt-in and requires FRACTAL_EVIDENCE_TOKEN because node values may be sensitive.
   // Returns: SSE stream compatible with /run/stream — same event format
   app.post('/execute/stream', async (req, res) => {
     const { graph, inputs, includeEvidence } = req.body as { graph: SerializedGraph; inputs?: Record<string, any>; includeEvidence?: boolean }
     if (!graph) return res.status(400).json({ error: 'Missing graph' })
+
+    // The general execution endpoint has no authentication middleware. Never
+    // allow callers to opt into potentially sensitive node values without a
+    // separately configured bearer token.
+    if (includeEvidence === true) {
+      const expected = process.env.FRACTAL_EVIDENCE_TOKEN ?? ''
+      const supplied = (req.get('authorization') ?? '').replace(/^Bearer\\s+/i, '')
+      const expectedBytes = Buffer.from(expected)
+      const suppliedBytes = Buffer.from(supplied)
+      const authorized = expectedBytes.length > 0
+        && expectedBytes.length === suppliedBytes.length
+        && timingSafeEqual(expectedBytes, suppliedBytes)
+      if (!authorized) return res.status(403).json({ error: 'Execution evidence requires a valid FRACTAL_EVIDENCE_TOKEN bearer token' })
+    }
 
     const validationErrors = validateGraph(graph)
     if (validationErrors.length) {
