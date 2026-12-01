@@ -857,3 +857,50 @@ describe('telemetry events', () => {
     expect(completes).toBe(starts)
   })
 })
+
+
+describe('opt-in execution evidence', () => {
+  const passGraph: SerializedGraph = {
+    nodes: [
+      node('$input'),
+      node('passthrough', { inputs: [p('value')], outputs: [p('value')] }),
+      node('$output', { inputs: [p('value')] }),
+    ],
+    edges: [edge('$input.value', 'passthrough.value'), edge('passthrough.value', '$output.value')],
+  }
+
+  it('does not expose node values unless evidence is explicitly enabled', async () => {
+    const ordinary: NodeEvent[] = []
+    await executeSubgraph(passGraph, { value: 'private' }, fakePool(), e => ordinary.push(e))
+    const ordinaryComplete = ordinary.find(e => e.type === 'complete' && e.nodeId === 'passthrough') as Extract<NodeEvent, { type: 'complete' }>
+    expect(ordinaryComplete.inputs).toBeUndefined()
+    expect(ordinaryComplete.outputs).toBeUndefined()
+
+    const evidence: NodeEvent[] = []
+    await executeSubgraph(passGraph, { value: 'observed' }, fakePool(), e => evidence.push(e), 0, false, undefined, undefined, { includeEvidence: true })
+    const evidenceComplete = evidence.find(e => e.type === 'complete' && e.nodeId === 'passthrough') as Extract<NodeEvent, { type: 'complete' }>
+    expect(evidenceComplete.inputs).toEqual({ value: 'observed' })
+    expect(evidenceComplete.outputs).toEqual({ value: 'observed' })
+  })
+
+  it('propagates evidence collection into nested forEach graphs', async () => {
+    const nested: SerializedGraph = {
+      nodes: [
+        node('$input'),
+        node('each', {
+          forEach: true,
+          inputs: [p('items')],
+          outputs: [p('results')],
+          subgraph: passGraph,
+        }),
+        node('$output', { inputs: [p('results')] }),
+      ],
+      edges: [edge('$input.items', 'each.items'), edge('each.results', '$output.results')],
+    }
+    const events: NodeEvent[] = []
+    await executeSubgraph(nested, { items: ['nested-value'] }, fakePool(), e => events.push(e), 0, false, undefined, undefined, { includeEvidence: true })
+    const innerComplete = events.find(e => e.type === 'complete' && e.nodeId === 'passthrough') as Extract<NodeEvent, { type: 'complete' }>
+    expect(innerComplete.inputs).toEqual({ value: 'nested-value' })
+    expect(innerComplete.outputs).toEqual({ value: 'nested-value' })
+  })
+})
