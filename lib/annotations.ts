@@ -132,7 +132,18 @@ export function listAnnotated(cwd?: string): AnnotatedCommit[] {
       annotations: readAnnotations(sha, cwd),
     })
   }
-  commits.sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+  // Git can assign identical committer timestamps to commits created in the
+  // same second. Preserve the repository's topological history order for ties
+  // instead of falling back to the hash-sorted order from `git notes list`.
+  const historyOrder = new Map(
+    git(['rev-list', '--all', '--topo-order'], cwd).split('\\n').map((sha, index) => [sha, index]),
+  )
+  commits.sort((a, b) => {
+    const byDate = Date.parse(b.date) - Date.parse(a.date)
+    if (byDate !== 0) return byDate
+    return (historyOrder.get(a.sha) ?? Number.MAX_SAFE_INTEGER)
+      - (historyOrder.get(b.sha) ?? Number.MAX_SAFE_INTEGER)
+  })
   return commits
 }
 
