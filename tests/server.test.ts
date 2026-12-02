@@ -18,10 +18,10 @@ beforeAll(async () => {
 
 afterAll(() => { server.close() })
 
-async function post(path: string, body: unknown) {
+async function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   const res = await fetch(`${base}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
   })
   return { status: res.status, body: await res.json() }
@@ -186,5 +186,44 @@ describe('POST /run', () => {
   it('returns 400 when graph is missing', async () => {
     const { status } = await post('/run', {})
     expect(status).toBe(400)
+  })
+})
+
+
+// ── /execute/stream evidence authorization ────────────────────────────────────
+describe('POST /execute/stream evidence authorization', () => {
+  const originalToken = process.env.FRACTAL_EVIDENCE_TOKEN
+
+  afterAll(() => {
+    if (originalToken === undefined) delete process.env.FRACTAL_EVIDENCE_TOKEN
+    else process.env.FRACTAL_EVIDENCE_TOKEN = originalToken
+  })
+
+  it('rejects evidence when no server token is configured', async () => {
+    delete process.env.FRACTAL_EVIDENCE_TOKEN
+    const { status } = await post('/execute/stream', { graph: {}, includeEvidence: true }, { authorization: 'Bearer any-token' })
+    expect(status).toBe(403)
+  })
+
+  it('rejects missing and incorrect bearer credentials', async () => {
+    process.env.FRACTAL_EVIDENCE_TOKEN = 'test-evidence-secret'
+    const missing = await post('/execute/stream', { graph: {}, includeEvidence: true })
+    const wrong = await post('/execute/stream', { graph: {}, includeEvidence: true }, { authorization: 'Bearer wrong-secret' })
+    expect(missing.status).toBe(403)
+    expect(wrong.status).toBe(403)
+  })
+
+  it('accepts a correctly formatted bearer header before graph validation', async () => {
+    process.env.FRACTAL_EVIDENCE_TOKEN = 'test-evidence-secret'
+    const invalidGraph = { nodes: [ { id: '$input', inputs: [], outputs: [] }, { id: 'orphan', inputs: [{ id: 'required', type: 'string' }], outputs: [] } ], edges: [] } as unknown as SerializedGraph
+    const { status } = await post('/execute/stream', { graph: invalidGraph, includeEvidence: true }, { authorization: 'Bearer test-evidence-secret' })
+    expect(status).toBe(422)
+  })
+
+  it('does not require evidence credentials when evidence is disabled', async () => {
+    delete process.env.FRACTAL_EVIDENCE_TOKEN
+    const invalidGraph = { nodes: [ { id: '$input', inputs: [], outputs: [] }, { id: 'orphan', inputs: [{ id: 'required', type: 'string' }], outputs: [] } ], edges: [] } as unknown as SerializedGraph
+    const { status } = await post('/execute/stream', { graph: invalidGraph, includeEvidence: false })
+    expect(status).toBe(422)
   })
 })

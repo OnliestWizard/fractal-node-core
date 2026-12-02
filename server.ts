@@ -259,7 +259,7 @@ export function createApp(sharedPool?: McpPool) {
     // separately configured bearer token.
     if (includeEvidence === true) {
       const expected = process.env.FRACTAL_EVIDENCE_TOKEN ?? ''
-      const supplied = (req.get('authorization') ?? '').replace(/^Bearer\\s+/i, '')
+      const supplied = (req.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
       const expectedBytes = Buffer.from(expected)
       const suppliedBytes = Buffer.from(supplied)
       const authorized = expectedBytes.length > 0
