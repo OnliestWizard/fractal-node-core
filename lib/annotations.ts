@@ -136,7 +136,7 @@ export function listAnnotated(cwd?: string): AnnotatedCommit[] {
   // same second. Preserve the repository's topological history order for ties
   // instead of falling back to the hash-sorted order from `git notes list`.
   const historyOrder = new Map(
-    git(['rev-list', '--all', '--topo-order'], cwd).split('\\n').map((sha, index) => [sha, index]),
+    git(['rev-list', '--all', '--topo-order'], cwd).split('\n').map((sha, index) => [sha, index]),
   )
   commits.sort((a, b) => {
     const byDate = Date.parse(b.date) - Date.parse(a.date)
