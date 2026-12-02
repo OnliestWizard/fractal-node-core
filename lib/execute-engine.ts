@@ -31,6 +31,8 @@ export type NodeEvent = (
   // Monotonic timestamp (ms) stamped at emit — only diffs between events are
   // meaningful. Drives paced playback in lib/replay.ts.
   t?: number
+  /** Wall-clock event time for durable cross-system evidence; unlike t, this survives process boundaries. */
+  at?: string
 }
 
 export interface ExecutionOptions {
@@ -615,6 +617,7 @@ export async function executeSubgraph(
 
   const emit = (e: NodeEvent) => {
     e.t = Math.round(performance.now() * 10) / 10
+    e.at = new Date().toISOString()
     localEvents.push(e)
     parentEvents?.push(e)
     onEvent?.(e)
