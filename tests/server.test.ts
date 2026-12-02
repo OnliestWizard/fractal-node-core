@@ -215,13 +215,15 @@ describe('POST /execute/stream evidence authorization', () => {
 
   it('accepts a correctly formatted bearer header before graph validation', async () => {
     process.env.FRACTAL_EVIDENCE_TOKEN = 'test-evidence-secret'
-    const { status } = await post('/execute/stream', { graph: {}, includeEvidence: true }, { authorization: 'Bearer test-evidence-secret' })
+    const invalidGraph = { nodes: [ { id: '$input', inputs: [], outputs: [] }, { id: 'orphan', inputs: [{ id: 'required', type: 'string' }], outputs: [] } ], edges: [] } as unknown as SerializedGraph
+    const { status } = await post('/execute/stream', { graph: invalidGraph, includeEvidence: true }, { authorization: 'Bearer test-evidence-secret' })
     expect(status).toBe(422)
   })
 
   it('does not require evidence credentials when evidence is disabled', async () => {
     delete process.env.FRACTAL_EVIDENCE_TOKEN
-    const { status } = await post('/execute/stream', { graph: {}, includeEvidence: false })
+    const invalidGraph = { nodes: [ { id: '$input', inputs: [], outputs: [] }, { id: 'orphan', inputs: [{ id: 'required', type: 'string' }], outputs: [] } ], edges: [] } as unknown as SerializedGraph
+    const { status } = await post('/execute/stream', { graph: invalidGraph, includeEvidence: false })
     expect(status).toBe(422)
   })
 })
