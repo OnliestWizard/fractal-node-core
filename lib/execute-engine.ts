@@ -28,6 +28,12 @@ export type NodeEvent = (
   | { type: 'complete'; nodeId: string; durationMs: number; depth: number; inputs?: Record<string, unknown>; outputs?: Record<string, unknown> }
   | { type: 'error';    nodeId: string; error: string; durationMs: number; depth: number }
 ) & {
+  /** Stable for one top-level executeSubgraph call, shared by nested graph executions. */
+  executionId: string
+  /** Unique for one node invocation; shared by its start and terminal event. */
+  invocationId: string
+  /** Monotonic event order across the complete execution, including nested graphs. */
+  sequence: number
   // Monotonic timestamp (ms) stamped at emit — only diffs between events are
   // meaningful. Drives paced playback in lib/replay.ts.
   t?: number
@@ -35,9 +41,16 @@ export type NodeEvent = (
   at?: string
 }
 
+interface ExecutionEvidenceContext {
+  executionId: string
+  nextSequence: number
+}
+
 export interface ExecutionOptions {
   /** Include observed node values in completion events. Off by default because values may contain sensitive data. */
   includeEvidence?: boolean
+  /** @internal Shared only by recursive executions; callers should not provide this. */
+  evidenceContext?: ExecutionEvidenceContext
 }
 
 type Wire = Map<string, unknown>
@@ -603,6 +616,9 @@ export async function executeSubgraph(
   allowedTools?: string[] | PermissionSets,
   options: ExecutionOptions = {},
 ): Promise<Record<string, unknown>> {
+  const runOptions: ExecutionOptions = options.evidenceContext
+    ? options
+    : { ...options, evidenceContext: { executionId: randomBytes(16).toString('hex'), nextSequence: 0 } }
   const wire: Wire = new Map()
   const localEvents: NodeEvent[] = []
 
@@ -615,12 +631,17 @@ export async function executeSubgraph(
   // Lineage — assign an id on first execution so children can reference it
   const graphId = graph.id ?? (graph.id = newGraphId())
 
-  const emit = (e: NodeEvent) => {
+  const emit = (e: Omit<NodeEvent, 'executionId' | 'sequence'>) => {
     e.t = Math.round(performance.now() * 10) / 10
     e.at = new Date().toISOString()
-    localEvents.push(e)
-    parentEvents?.push(e)
-    onEvent?.(e)
+    const event: NodeEvent = {
+      ...e,
+      executionId: runOptions.evidenceContext!.executionId,
+      sequence: runOptions.evidenceContext!.nextSequence++,
+    }
+    localEvents.push(event)
+    parentEvents?.push(event)
+    onEvent?.(event)
   }
 
   const outEdges = new Map<string, Edge[]>()
@@ -658,7 +679,8 @@ export async function executeSubgraph(
     let outputs: Record<string, unknown> | null = null
     const dispatchId = node.builtin ?? nodeId
 
-    emit({ type: 'start', nodeId, depth })
+    const invocationId = randomBytes(16).toString('hex')
+    emit({ type: 'start', nodeId, depth, invocationId })
 
     try {
       if (nodeId === '$input') {
@@ -676,20 +698,20 @@ export async function executeSubgraph(
         console.log(`${indent}  ✓ ${nodeId} = ${JSON.stringify(node.constraints.literal)}`)
       } else if (node.forEach && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (forEach)`)
-        outputs = await runForEach(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
+        outputs = await runForEach(node, inputs, pool, onEvent, depth, localEvents, childPerms, runOptions)
         console.log(`${indent}  ✓ ${nodeId} — ${(outputs.results as unknown[]).length} items`)
       } else if (node.loop && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (while)`)
-        outputs = await runWhile(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
+        outputs = await runWhile(node, inputs, pool, onEvent, depth, localEvents, childPerms, runOptions)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.retry && node.subgraph) {
         console.log(`${indent}  ↻ ${nodeId} (retry)`)
-        outputs = await runRetry(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
+        outputs = await runRetry(node, inputs, pool, onEvent, depth, localEvents, childPerms, runOptions)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.router && node.branches) {
         const cond = String(inputs.condition ?? '')
         console.log(`${indent}  ⑂ ${nodeId} (route → "${cond}")`)
-        outputs = await runRoute(node, inputs, pool, onEvent, depth, localEvents, childPerms, options)
+        outputs = await runRoute(node, inputs, pool, onEvent, depth, localEvents, childPerms, runOptions)
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (node.agent) {
         console.log(`${indent}  ◈ ${nodeId} (agent, model=${node.model ?? 'gpt-4o-mini'})`)
@@ -737,7 +759,7 @@ export async function executeSubgraph(
         const subGraph = inputs.graph as SerializedGraph
         subGraph.parentGraphId ??= graphId
         const subInputs = (inputs.inputs ?? {}) as Record<string, unknown>
-        const result = await executeSubgraph(subGraph, subInputs, pool, onEvent, depth + 1, false, undefined, childPerms, options)
+        const result = await executeSubgraph(subGraph, subInputs, pool, onEvent, depth + 1, false, undefined, childPerms, runOptions)
         outputs = { outputs: result }
         console.log(`${indent}  ✓ ${nodeId}`)
       } else if (dispatchId === 'save_graph') {
@@ -783,16 +805,16 @@ export async function executeSubgraph(
           if (!found || !skill) throw err
           console.log(`${indent}  ⬡ ${nodeId} (library skill)`)
           skill.parentGraphId ??= graphId
-          outputs = await executeSubgraph(skill, inputs, pool, onEvent, depth + 1, true, localEvents, childPerms, options)
+          outputs = await executeSubgraph(skill, inputs, pool, onEvent, depth + 1, true, localEvents, childPerms, runOptions)
           console.log(`${indent}  ✓ ${nodeId}`)
         }
       }
 
-      emit({ type: 'complete', nodeId, durationMs: performance.now() - t0, depth, ...(options.includeEvidence ? { inputs: { ...inputs }, outputs: { ...outputs } } : {}) })
+      emit({ type: 'complete', nodeId, durationMs: performance.now() - t0, depth, ...(runOptions.includeEvidence ? { inputs: { ...inputs }, outputs: { ...outputs } } : {}), invocationId })
     } catch (err) {
       const error = String(err)
       console.log(`${indent}  ✗ ${nodeId} — ${error}`)
-      emit({ type: 'error', nodeId, error, durationMs: performance.now() - t0, depth })
+      emit({ type: 'error', nodeId, error, durationMs: performance.now() - t0, depth, invocationId })
       if (throwOnError) throw err
     }
 
