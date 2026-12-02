@@ -884,6 +884,14 @@ describe('opt-in execution evidence', () => {
   })
 
   it('propagates evidence collection into nested forEach graphs', async () => {
+    const itemGraph: SerializedGraph = {
+      nodes: [
+        node('$input'),
+        node('passthrough', { inputs: [p('value')], outputs: [p('value')] }),
+        node('$output', { inputs: [p('value')] }),
+      ],
+      edges: [edge('$input.item', 'passthrough.value'), edge('passthrough.value', '$output.value')],
+    }
     const nested: SerializedGraph = {
       nodes: [
         node('$input'),
@@ -891,7 +899,7 @@ describe('opt-in execution evidence', () => {
           forEach: true,
           inputs: [p('items')],
           outputs: [p('results')],
-          subgraph: passGraph,
+          subgraph: itemGraph,
         }),
         node('$output', { inputs: [p('results')] }),
       ],
